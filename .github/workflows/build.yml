@@ -48,6 +48,12 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ inputs.commit }}
+      # The packages are found by what Package.resolved says in this commit, so they are saved again only when it changes.
+      # The cache step alone would read that file again after the build, and Xcode changes it while it builds
+      - name: Name the Swift packages
+        id: packages
+        if: runner.environment == 'github-hosted'
+        run: echo "key=packages-$(git ls-files -z '*Package.resolved' | xargs -0 cat | shasum -a 256 | cut -c 1-16)" >> "$GITHUB_OUTPUT"
       # Restores DerivedData, the Swift packages and the time of every unchanged file, and saves them after the build
       - name: Cache the build files on GitHub
         if: runner.environment == 'github-hosted'
@@ -55,9 +61,7 @@ jobs:
         with:
           key: build-${{ github.run_id }}
           restore-keys: build-
-          # By default the packages are found by the contents of Package.resolved. Xcode changes that file while it builds,
-          # so the next build would miss them and compile every package again
-          swiftpm-cache-key: packages-${{ github.run_id }}
+          swiftpm-cache-key: ${{ steps.packages.outputs.key }}
           swiftpm-cache-restore-keys: packages-
       # Wikipedia runs SwiftLint where it is installed. Not every runner has it, so it is off everywhere.
       - name: Add the missing settings
