@@ -1,0 +1,72 @@
+name: Build
+run-name: ${{ inputs.runner }}, build ${{ inputs.build }} of 6
+
+# One build of Wikipedia, the way its own team would have it on every push: check out, build.
+# On GitHub a cache step keeps the build files between jobs, the best one we know for Xcode.
+# XenoBox keeps them by itself, so the step is skipped there. Nothing else is different.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: runs-on label
+        required: true
+        default: macos-latest
+      commit:
+        description: Commit of Wikipedia
+        required: true
+        default: e77a47eba4a0f2ca84977fd5d4d0dd079ba8e2dc
+      build:
+        description: Which build of the six it is
+        required: true
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    name: Build ${{ inputs.build }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      OPTIONS: >-
+        -scmProvider system -skipMacroValidation -skipPackagePluginValidation
+        CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO
+    steps:
+      - name: Show the machine
+        run: |
+          echo "Chip    $(sysctl -n machdep.cpu.brand_string)"
+          echo "vCPU    $(sysctl -n hw.ncpu)"
+          echo "Memory  $(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 )) GB"
+          echo "Disk    $(df -g / | awk 'NR == 2 { print $2 " GB, " $4 " GB of it free" }')"
+          echo "macOS   $(sw_vers -productVersion)"
+          echo "Xcode   $(xcodebuild -version | tr '\n' ' ')"
+      - name: Check out
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.commit }}
+      # Restores DerivedData, the Swift packages and the time of every unchanged file, and saves them after the build
+      - name: Cache the build files on GitHub
+        if: runner.environment == 'github-hosted'
+        uses: irgaly/xcode-cache@4141f139f00e335c6e1031fb93e667181f86146f # v1.9.2
+        with:
+          key: build-${{ github.run_id }}
+          restore-keys: build-
+      # Wikipedia runs SwiftLint where it is installed. Not every runner has it, so it is off everywhere.
+      - name: Add the missing settings
+        run: |
+          sed -i '' 's/which swiftlint/false/' Wikipedia.xcodeproj/project.pbxproj
+          scripts/setup_bundle_id ci
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS > "$RUNNER_TEMP/resolve.log" 2>&1 || { tail -40 "$RUNNER_TEMP/resolve.log"; exit 1; }
+          tail -4 "$RUNNER_TEMP/resolve.log"
+      - name: Build
+        run: |
+          xcodebuild build -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS -destination 'generic/platform=iOS Simulator' -configuration Debug \
+            -disableAutomaticPackageResolution > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/build.log" | head -20; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+          echo "Swift compile steps: $(grep -cE '^Swift(Compile|EmitModule) ' "$RUNNER_TEMP/build.log" || true)"
+          tail -3 "$RUNNER_TEMP/build.log"
