@@ -11,6 +11,10 @@ on:
         description: runs-on label
         required: true
         default: macos-latest
+      from:
+        description: First of the six builds to do. From 2 on it goes on with what the build before it left
+        required: true
+        default: "1"
 
 permissions:
   actions: write
@@ -23,9 +27,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RUNNER: ${{ inputs.runner }}
+      FROM: ${{ inputs.from }}
     steps:
       - name: Empty GitHub's cache
-        if: startsWith(inputs.runner, 'macos')
+        if: startsWith(inputs.runner, 'macos') && inputs.from == '1'
         run: gh cache delete --all --succeed-on-no-caches
       - name: Build one commit after the other
         run: |
@@ -36,19 +41,26 @@ jobs:
             1a10d6b6e1162592f95fbbb7d9e631d5f9d796d3 \
             e2a11e2726874b194447896dccdf7a6b2ac6c268 \
             07bfc429843f01eb080f520f2a111513c020aa5b; do
-            build=$((build + 1)); since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            build=$((build + 1)); [ "$build" -ge "$FROM" ] || continue
+            since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             gh workflow run build.yml -f runner="$RUNNER" -f commit="$commit" -f build="$build"
             run=
             while [ -z "$run" ]; do
               sleep 5
               run=$(gh run list --workflow build.yml --limit 20 --json databaseId,displayTitle,createdAt --jq "[.[] | select(.displayTitle == \"$RUNNER, build $build of 6\" and .createdAt >= \"$since\")][0].databaseId // empty")
             done
-            for try in 1 2 3 4 5 6; do
-              until [ "$(gh run view "$run" --json status --jq .status)" = completed ]; do sleep 10; done
+            for try in $(seq 60); do
+              asked=$(date +%s); gaveup=
+              while now=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .status); [ "$now" != completed ]; do
+                # GitHub gives a Mac within a few minutes or lets the build wait a quarter of an hour and ends it. Then it is quicker to ask again
+                if [[ "$RUNNER" = macos* && "$now" = queued && -z "$gaveup" && $(($(date +%s) - asked)) -gt 200 ]]; then gaveup=yes; gh run cancel "$run" || true; fi
+                sleep 10
+              done
               result=$(gh run view "$run" --json conclusion --jq .conclusion); echo "build $build, $commit: $result"
+              [ "$result" != success ] || break
               # not a single step: the service had no machine for the build, so ask for one again
-              [ "$(gh run view "$run" --json jobs --jq '[.jobs[].steps[]] | length')" = 0 ] || break
-              gh run rerun "$run"; sleep 20
+              [ -n "$gaveup" ] || [ "$(gh run view "$run" --json jobs --jq '[.jobs[].steps[]] | length')" = 0 ] || break
+              gh run rerun "$run" || true; sleep 20
             done
             [ "$result" = success ] || exit 1
             # the next push comes a minute later
