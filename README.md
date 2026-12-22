@@ -13,6 +13,6 @@ It answers one question: how long does a build take when the one before it has a
 | 5 | [e2a11e272](https://github.com/wikimedia/wikipedia-ios/commit/e2a11e2726874b194447896dccdf7a6b2ac6c268) Mark the semantic search exposure sent when the event goes out |
 | 6 | [07bfc4298](https://github.com/wikimedia/wikipedia-ios/commit/07bfc429843f01eb080f520f2a111513c020aa5b) Keep editor link searches out of the search instrumentation |
 
-On GitHub a [cache step made for Xcode](https://github.com/irgaly/xcode-cache) keeps the build files between jobs. XenoBox keeps them by itself, so the step is skipped there. The commits, the Xcode version (26.6) and the build commands are the same.
+On GitHub a [cache step made for Xcode](https://github.com/irgaly/xcode-cache) keeps the build files between jobs. XenoBox keeps them by itself, so its workflow, xenobox.yml, has the same steps without that one. The commits, the Xcode version (26.6) and the build commands are the same.
 
 The app belongs to its authors. Its code is on the [main](https://github.com/xenobox-dev/benchmark-wikipedia/tree/main) branch, unchanged.
