@@ -43,8 +43,13 @@ jobs:
               sleep 5
               run=$(gh run list --workflow build.yml --limit 20 --json databaseId,displayTitle,createdAt --jq "[.[] | select(.displayTitle == \"$RUNNER, build $build of 6\" and .createdAt >= \"$since\")][0].databaseId // empty")
             done
-            until [ "$(gh run view "$run" --json status --jq .status)" = completed ]; do sleep 10; done
-            result=$(gh run view "$run" --json conclusion --jq .conclusion); echo "build $build, $commit: $result"
+            for try in 1 2 3 4 5 6; do
+              until [ "$(gh run view "$run" --json status --jq .status)" = completed ]; do sleep 10; done
+              result=$(gh run view "$run" --json conclusion --jq .conclusion); echo "build $build, $commit: $result"
+              # not a single step: the service had no machine for the build, so ask for one again
+              [ "$(gh run view "$run" --json jobs --jq '[.jobs[].steps[]] | length')" = 0 ] || break
+              gh run rerun "$run"; sleep 20
+            done
             [ "$result" = success ] || exit 1
             # the next push comes a minute later
             sleep 60
