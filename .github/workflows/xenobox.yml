@@ -1,8 +1,5 @@
 name: Build on XenoBox
 
-# One build of Wikipedia, the way its own team would have it on every push: check out, build. The same steps as build.yml without GitHub's cache.
-# XenoBox keeps the files of the last build by itself, so there is no step for it.
-
 on:
   workflow_dispatch:
     inputs:
@@ -34,10 +31,9 @@ jobs:
           echo "macOS   $(sw_vers -productVersion)"
           echo "Xcode   $(xcodebuild -version | tr '\n' ' ')"
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ inputs.commit }}
-      # Wikipedia runs SwiftLint where it is installed. Not every runner has it, so it is off everywhere.
       - name: Add the missing settings
         run: |
           sed -i '' 's/which swiftlint/false/' Wikipedia.xcodeproj/project.pbxproj
