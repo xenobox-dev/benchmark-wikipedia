@@ -1,0 +1,88 @@
+name: Compare
+run-name: ${{ inputs.name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Name of the job. On XenoBox each name has its own repo disk
+        required: true
+      runner:
+        description: runs-on label
+        required: true
+      cache:
+        description: Keep the build files with actions/cache
+        type: boolean
+        default: false
+      commit:
+        description: Commit of Wikipedia
+        required: true
+        default: e77a47eba4a0f2ca84977fd5d4d0dd079ba8e2dc
+      sizes:
+        description: Show the size of the build files after the build. Not for timing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    name: ${{ inputs.name }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      OPTIONS: >-
+        -scmProvider system -skipMacroValidation -skipPackagePluginValidation
+        CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO
+    steps:
+      - name: Show the machine
+        run: |
+          echo "Chip    $(sysctl -n machdep.cpu.brand_string)"
+          echo "vCPU    $(sysctl -n hw.ncpu)"
+          echo "Memory  $(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 )) GB"
+          echo "macOS   $(sw_vers -productVersion)"
+          echo "Xcode   $(xcodebuild -version | tr '\n' ' ')"
+          echo "Kept    $(du -shL "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | cut -f1)"
+      - name: Check out
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ inputs.commit }}
+      - name: Name the Swift packages
+        id: packages
+        if: inputs.cache
+        run: echo "key=$(git ls-files -z '*Package.resolved' | xargs -0 cat | shasum -a 256 | cut -c 1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cache the build files
+        if: inputs.cache
+        uses: irgaly/xcode-cache@4141f139f00e335c6e1031fb93e667181f86146f
+        with:
+          key: compare-build-${{ inputs.runner }}-${{ github.run_id }}
+          restore-keys: compare-build-${{ inputs.runner }}-
+          swiftpm-cache-key: compare-packages-${{ inputs.runner }}-${{ steps.packages.outputs.key }}
+          swiftpm-cache-restore-keys: compare-packages-${{ inputs.runner }}-
+      - name: Add the missing settings
+        run: |
+          sed -i '' 's/which swiftlint/false/' Wikipedia.xcodeproj/project.pbxproj
+          scripts/setup_bundle_id ci
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS > "$RUNNER_TEMP/resolve.log" 2>&1 || { tail -40 "$RUNNER_TEMP/resolve.log"; exit 1; }
+          tail -4 "$RUNNER_TEMP/resolve.log"
+      - name: Build
+        run: |
+          xcodebuild build -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS -destination 'generic/platform=iOS Simulator' -configuration Debug \
+            -disableAutomaticPackageResolution > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/build.log" | head -20; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+          echo "Swift compile steps: $(grep -cE '^Swift(Compile|EmitModule) ' "$RUNNER_TEMP/build.log" || true)"
+          echo "C compile steps: $(grep -cE '^CompileC ' "$RUNNER_TEMP/build.log" || true)"
+          tail -3 "$RUNNER_TEMP/build.log"
+      - name: Show the sizes
+        if: inputs.sizes
+        run: |
+          data="$HOME/Library/Developer/Xcode/DerivedData/"
+          echo "Size of DerivedData KB        $(du -skL "$data" | cut -f1)"
+          for folder in "$data"Wikipedia-*/*; do echo "Size of $(basename "$folder") KB  $(du -sk "$folder" | cut -f1)"; done
+          echo "Size of Swift package cache KB  $(du -skL "$HOME/Library/Caches/org.swift.swiftpm" | cut -f1)"
+          echo "Size of checkout KB           $(du -sk "$GITHUB_WORKSPACE" | cut -f1)"
+          echo "Size of checkout .git KB      $(du -sk "$GITHUB_WORKSPACE/.git" | cut -f1)"
