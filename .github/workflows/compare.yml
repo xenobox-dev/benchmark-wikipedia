@@ -54,22 +54,32 @@ jobs:
         id: packages
         if: inputs.cache
         run: echo "key=$(git ls-files -z '*Package.resolved' | xargs -0 cat | shasum -a 256 | cut -c 1-16)" >> "$GITHUB_OUTPUT"
-      - name: Keep the build files off the repo disk
-        if: inputs.cache && runner.environment != 'github-hosted'
+      - name: Keep the build files in one folder
+        if: inputs.cache
         run: echo "DATA=$RUNNER_TEMP/DerivedData" >> "$GITHUB_ENV"
+      - name: Cache the packages
+        if: inputs.cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ env.DATA }}/SourcePackages
+          key: actions-packages-${{ inputs.runner }}-${{ steps.packages.outputs.key }}
       - name: Cache the build files
         if: inputs.cache
-        uses: irgaly/xcode-cache@4141f139f00e335c6e1031fb93e667181f86146f
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          key: compare-build-${{ inputs.runner }}-${{ github.run_id }}
-          restore-keys: compare-build-${{ inputs.runner }}-
-          swiftpm-cache-key: compare-packages-${{ inputs.runner }}-${{ steps.packages.outputs.key }}
-          swiftpm-cache-restore-keys: compare-packages-${{ inputs.runner }}-
-          deriveddata-directory: ${{ env.DATA }}
+          path: |
+            ${{ env.DATA }}/*
+            !${{ env.DATA }}/SourcePackages
+          key: actions-build-${{ inputs.runner }}-${{ github.run_id }}
+          restore-keys: actions-build-${{ inputs.runner }}-
       - name: Add the missing settings
         run: |
           sed -i '' 's/which swiftlint/false/' Wikipedia.xcodeproj/project.pbxproj
           scripts/setup_bundle_id ci
+      - name: Give files with the same content the same time
+        if: inputs.cache
+        run: |
+          git ls-tree -r -t -z HEAD | perl -0ne 'chomp; my ($meta, $path) = split /\t/, $_, 2; my $time = 1500000000 + hex substr((split / /, $meta)[2], 0, 7); utime $time, $time, $path'
       - name: Resolve Swift packages
         run: |
           xcodebuild -resolvePackageDependencies -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS ${DATA:+-derivedDataPath "$DATA"} > "$RUNNER_TEMP/resolve.log" 2>&1 || { tail -40 "$RUNNER_TEMP/resolve.log"; exit 1; }
