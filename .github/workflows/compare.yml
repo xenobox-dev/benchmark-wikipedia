@@ -54,6 +54,9 @@ jobs:
         id: packages
         if: inputs.cache
         run: echo "key=$(git ls-files -z '*Package.resolved' | xargs -0 cat | shasum -a 256 | cut -c 1-16)" >> "$GITHUB_OUTPUT"
+      - name: Keep the build files off the repo disk
+        if: inputs.cache && runner.environment != 'github-hosted'
+        run: echo "DATA=$RUNNER_TEMP/DerivedData" >> "$GITHUB_ENV"
       - name: Cache the build files
         if: inputs.cache
         uses: irgaly/xcode-cache@4141f139f00e335c6e1031fb93e667181f86146f
@@ -62,17 +65,18 @@ jobs:
           restore-keys: compare-build-${{ inputs.runner }}-
           swiftpm-cache-key: compare-packages-${{ inputs.runner }}-${{ steps.packages.outputs.key }}
           swiftpm-cache-restore-keys: compare-packages-${{ inputs.runner }}-
+          deriveddata-directory: ${{ env.DATA }}
       - name: Add the missing settings
         run: |
           sed -i '' 's/which swiftlint/false/' Wikipedia.xcodeproj/project.pbxproj
           scripts/setup_bundle_id ci
       - name: Resolve Swift packages
         run: |
-          xcodebuild -resolvePackageDependencies -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS > "$RUNNER_TEMP/resolve.log" 2>&1 || { tail -40 "$RUNNER_TEMP/resolve.log"; exit 1; }
+          xcodebuild -resolvePackageDependencies -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS ${DATA:+-derivedDataPath "$DATA"} > "$RUNNER_TEMP/resolve.log" 2>&1 || { tail -40 "$RUNNER_TEMP/resolve.log"; exit 1; }
           tail -4 "$RUNNER_TEMP/resolve.log"
       - name: Build
         run: |
-          xcodebuild build -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS -destination 'generic/platform=iOS Simulator' -configuration Debug \
+          xcodebuild build -project Wikipedia.xcodeproj -scheme Wikipedia $OPTIONS ${DATA:+-derivedDataPath "$DATA"} -destination 'generic/platform=iOS Simulator' -configuration Debug \
             -disableAutomaticPackageResolution > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/build.log" | head -20; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
           echo "Swift compile steps: $(grep -cE '^Swift(Compile|EmitModule) ' "$RUNNER_TEMP/build.log" || true)"
           echo "C compile steps: $(grep -cE '^CompileC ' "$RUNNER_TEMP/build.log" || true)"
